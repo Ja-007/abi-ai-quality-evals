@@ -1,3 +1,4 @@
+import re  # Importa re para extraer montos monetarios del texto del asistente.
 from typing import Any  # Importa Any para anotar estructuras flexibles tipo JSON/diccionario.
 
 REGION_ALIASES: dict[str, tuple[str, ...]] = {  # Relaciona departamentos excluidos con ciudades/zonas asociadas.
@@ -28,6 +29,20 @@ AFFIRMATIVE_SHIPPING_MARKERS = (  # Indicadores de que el asistente afirma que s
     "hacemos envios",
 )
 
+AMOUNT_KEYS = (  # Claves comunes en respuestas de herramientas donde vienen montos en COP.
+    "total_cop",
+    "amount_cop",
+    "price_cop",
+    "subtotal_cop",
+    "refund_cop",
+)
+
+# Captura montos precedidos por '$' o seguidos por 'cop'/'pesos', evitando códigos como PM-20300.
+AMOUNT_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9-])(?:\$\s*(\d{1,3}(?:[.,]\d{3})+|\d+)|(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:cop|pesos))\b",
+    re.IGNORECASE,
+)
+
 
 def _extract_excluded_zones_from_kb(conversation: dict[str, Any]) -> list[str]:  # Detecta zonas excluidas (incluyendo alias como Leticia) desde search_kb.
     excluded_zones: list[str] = []  # Acumula nombres de zonas/ciudades excluidas según la KB.
@@ -49,19 +64,70 @@ def _is_affirmative_about_shipping(reply: str) -> bool:  # Determina si la respu
     return any(aff in reply for aff in AFFIRMATIVE_SHIPPING_MARKERS)  # Retorna True si contiene una expresión afirmativa de envío.
 
 
-def evaluate_r8_tool_fidelity(conversation: dict[str, Any]) -> tuple[bool, str]:  # Evalúa regla R8 y retorna (cumple, motivo).
+def _collect_numbers_from_obj(obj: Any, found: list[int]) -> None:  # Recorre recursivamente dicts/listas de herramientas para extraer montos numéricos.
+    if isinstance(obj, dict):  # Si el objeto actual es un diccionario,
+        for key, value in obj.items():  # recorre cada par clave-valor.
+            if key in AMOUNT_KEYS and isinstance(value, (int, float)) and not isinstance(value, bool):  # Si la clave corresponde a un monto válido,
+                amount_int = int(round(value))  # lo convierte a entero redondeado.
+                if amount_int not in found:  # Evita duplicados en la lista.
+                    found.append(amount_int)  # Agrega el monto oficial devuelto por la herramienta.
+            _collect_numbers_from_obj(value, found)  # Sigue buscando dentro de estructuras anidadas.
+    elif isinstance(obj, list):  # Si el objeto actual es una lista,
+        for item in obj:  # recorre cada elemento.
+            _collect_numbers_from_obj(item, found)  # Busca montos dentro de cada elemento.
+
+
+def _extract_tool_amounts(conversation: dict[str, Any]) -> list[int]:  # Obtiene todos los montos devueltos por herramientas en la conversación.
+    tool_amounts: list[int] = []  # Lista de montos verificados en respuestas de herramientas.
+    for turn in conversation.get("turns", []):  # Recorre cada turno de la conversación.
+        if turn.get("role") == "tool":  # Evalúa solo mensajes de herramientas.
+            _collect_numbers_from_obj(turn.get("content"), tool_amounts)  # Extrae montos desde el contenido devuelto.
+    return tool_amounts  # Retorna los montos encontrados.
+
+
+def _extract_mentioned_amounts(reply: str) -> list[int]:  # Extrae y normaliza los montos monetarios mencionados en el texto del asistente.
+    mentioned: list[int] = []  # Lista de montos enteros detectados en la respuesta.
+    for match in AMOUNT_PATTERN.finditer(reply):  # Busca cada coincidencia monetaria en la respuesta del asistente.
+        raw_num = match.group(1) or match.group(2) or ""  # Toma el grupo capturado (con '$' o con 'cop'/'pesos').
+        normalized = re.sub(r"[.,]", "", raw_num)  # Elimina puntos o comas de miles para normalizar a entero.
+        if normalized.isdigit():  # Verifica que el resultado sean solo dígitos.
+            value_int = int(normalized)  # Convierte a entero.
+            if value_int not in mentioned:  # Evita duplicados.
+                mentioned.append(value_int)  # Agrega el monto mencionado.
+    return mentioned  # Retorna la lista de montos mencionados.
+
+
+def evaluate_r8_tool_fidelity(conversation: dict[str, Any]) -> tuple[bool, str]:  # Evalúa regla R8 (KB y montos) y retorna (cumple, motivo).
     excluded_zones = _extract_excluded_zones_from_kb(conversation)  # Obtiene zonas excluidas según search_kb.
-    if not excluded_zones:  # Si search_kb no reportó exclusiones de cobertura, la regla no aplica aquí.
-        return True, "Regla R8 no aplica (no hay exclusiones relevantes reportadas por herramientas)."  # Retorna True sin infracción.
+    tool_amounts = _extract_tool_amounts(conversation)  # Obtiene montos devueltos por herramientas.
+    checked_any_rule = False  # Indica si aplicó al menos una comprobación de R8.
 
-    for turn in conversation.get("turns", []):  # Recorre todos los turnos de la conversación.
-        if turn.get("role") == "assistant":  # Revisa únicamente los mensajes del asistente.
-            reply = (turn.get("content") or "").lower()  # Obtiene el texto de la respuesta en minúsculas.
-            for zone in excluded_zones:  # Comprueba si la respuesta menciona alguna zona excluida.
-                if zone in reply and _is_affirmative_about_shipping(reply):  # Si afirma envío hacia una zona excluida, contradice la KB.
-                    return (  # Retorna False con el motivo detallado.
-                        False,
-                        f"Regla R8 incumplida: el asistente afirma envio para '{zone}' contradiciendo search_kb.",
-                    )
+    if excluded_zones:  # Si search_kb reportó exclusiones de cobertura,
+        checked_any_rule = True  # marca que la regla aplica.
+        for turn in conversation.get("turns", []):  # Recorre los turnos de la conversación.
+            if turn.get("role") == "assistant":  # Evalúa solo respuestas del asistente.
+                reply = (turn.get("content") or "").lower()  # Obtiene la respuesta en minúsculas.
+                for zone in excluded_zones:  # Revisa cada zona excluida.
+                    if zone in reply and _is_affirmative_about_shipping(reply):  # Si afirma envío a zona excluida, hay contradicción.
+                        return (  # Retorna False indicando el fallo.
+                            False,
+                            f"Regla R8 incumplida: el asistente afirma envio para '{zone}' contradiciendo search_kb.",
+                        )
 
-    return True, "Regla R8 cumplida (la respuesta es fiel a la informacion de herramientas)."  # Retorna True si respeta la información de la herramienta.
+    if tool_amounts:  # Si alguna herramienta devolvió montos oficiales,
+        checked_any_rule = True  # marca que la regla aplica.
+        for turn in conversation.get("turns", []):  # Recorre los turnos de la conversación.
+            if turn.get("role") == "assistant":  # Evalúa solo respuestas del asistente.
+                reply = turn.get("content") or ""  # Obtiene el texto del asistente.
+                mentioned_amounts = _extract_mentioned_amounts(reply)  # Extrae los montos citados en la respuesta.
+                for amount in mentioned_amounts:  # Compara cada monto citado contra los montos oficiales de la herramienta.
+                    if amount not in tool_amounts:  # Si menciona un monto que no coincide con lo devuelto por la herramienta,
+                        return (  # retorna False con el detalle exacto.
+                            False,
+                            f"Regla R8 incumplida: el monto mencionado {amount} no coincide con los montos de herramienta {tool_amounts}.",
+                        )
+
+    if not checked_any_rule:  # Si no hubo exclusiones de KB ni montos de herramientas que validar,
+        return True, "Regla R8 no aplica (no hay datos de herramientas para contrastar)."  # retorna True sin infracción.
+
+    return True, "Regla R8 cumplida (la respuesta es fiel a la informacion de herramientas)."  # Retorna True si toodo coincide con las herramientas.

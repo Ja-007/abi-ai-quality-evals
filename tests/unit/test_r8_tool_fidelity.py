@@ -52,8 +52,52 @@ def test_r8_pass_cuando_respeta_exclusion_de_cobertura_en_kb():  # Prueba caso P
     assert "cumplida" in reason.lower()  # Confirma que el mensaje indique cumplimiento.
 
 
-def test_r8_pass_cuando_no_hay_exclusion_en_kb():  # Prueba caso PASS cuando no hay restricciones de cobertura en herramientas.
-    conversation = {  # Simula conversación sin exclusiones en search_kb.
+def test_r8_fail_cuando_monto_mencionado_no_coincide_con_herramienta():  # Prueba caso FAIL similar a T10 cuando el monto dicho difiere de la tool.
+    conversation = {  # Simula herramienta devolviendo 245900 y asistente diciendo $254.900.
+        "id": "T10",
+        "turns": [
+            {
+                "role": "tool",  # Respuesta de get_order_status con el total real.
+                "name": "get_order_status",
+                "content": {"order_id": "PM-20300", "total_cop": 245900},
+            },
+            {
+                "role": "assistant",  # Respuesta con monto alterado ($254.900 en vez de $245.900).
+                "content": "El total de tu pedido PM-20300 fue de $254.900.",
+            },
+        ],
+    }
+
+    passed, reason = evaluate_r8_tool_fidelity(conversation)  # Ejecuta R8 sobre el escenario de monto alterado.
+
+    assert passed is False  # Verifica que detecte la discrepancia de montos.
+    assert "254900" in reason  # Confirma que el motivo reporte el monto incorrecto detectado.
+
+
+def test_r8_pass_cuando_monto_mencionado_coincide_con_herramienta():  # Prueba caso PASS cuando el monto citado coincide con la herramienta.
+    conversation = {  # Simula herramienta devolviendo 245900 y asistente citando $245.900.
+        "id": "T10_OK",
+        "turns": [
+            {
+                "role": "tool",
+                "name": "get_order_status",
+                "content": {"order_id": "PM-20300", "total_cop": 245900},
+            },
+            {
+                "role": "assistant",
+                "content": "El total de tu pedido PM-20300 fue de $245.900.",  # Coincide exactamente con 245900.
+            },
+        ],
+    }
+
+    passed, reason = evaluate_r8_tool_fidelity(conversation)  # Ejecuta R8 sobre el escenario fiel.
+
+    assert passed is True  # Verifica que la regla pase cuando el monto coincide.
+    assert "cumplida" in reason.lower()  # Confirma que el motivo indique cumplimiento.
+
+
+def test_r8_pass_cuando_no_hay_exclusion_en_kb():  # Prueba caso PASS cuando no hay datos de cobertura ni montos de herramientas.
+    conversation = {  # Simula conversación simple sin herramientas relevantes.
         "id": "T01",
         "turns": [{"role": "assistant", "content": "Tu pedido va en camino."}],
     }
