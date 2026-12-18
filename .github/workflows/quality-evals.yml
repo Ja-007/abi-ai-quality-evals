@@ -1,0 +1,47 @@
+name: AI Quality Evaluations  # Nombre del workflow visible en la pestaña Actions de GitHub.
+
+on:  # Eventos que disparan la ejecución automática del pipeline.
+  push:
+    branches: ["main", "develop"]  # Se ejecuta al subir cambios a las ramas principales.
+  pull_request:
+    branches: ["main", "develop"]  # Se ejecuta al abrir o actualizar un PR hacia esas ramas.
+  workflow_dispatch:  # Permite disparar la evaluación manualmente desde la interfaz de GitHub.
+
+jobs:
+  evaluate-abi:
+    name: Pytest y Suite de Evaluación Determinista  # Nombre del job en la ejecución.
+    runs-on: ubuntu-latest  # Entorno Linux estándar en GitHub Actions.
+
+    steps:
+      - name: Clonar repositorio  # Descarga el código fuente del commit o PR actual.
+        uses: actions/checkout@v4
+
+      - name: Configurar Python  # Instala la versión de Python del proyecto.
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"  # Versión estable compatible con pyproject.toml y pytest.
+
+      - name: Instalar dependencias  # Actualiza pip e instala el paquete en modo editable con extras de dev.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" || pip install -e . pytest
+
+      - name: Ejecutar pruebas unitarias e integración (pytest)  # Valida todas las reglas y el flujo de reportes.
+        run: python -m pytest -v
+
+      - name: Ejecutar suite de evaluación sobre conversations.json  # Falla con código 1 si se rompe una regla crítica.
+        run: |
+          python -m abi_quality.main \
+            --input tests/resources/data/conversations.json \
+            --output-dir reports \
+            --fail-on-critical
+
+      - name: Publicar reportes de evaluación como artifact  # Sube JSON y Markdown aunque falle la compuerta crítica.
+        if: always()  # Garantiza que el reporte se pueda inspeccionar incluso cuando el paso anterior falla.
+        uses: actions/upload-artifact@v4
+        with:
+          name: abi-eval-reports
+          path: |
+            reports/eval_report.json
+            reports/eval_report.md
+          if-no-files-found: warn  # Advierte si no se generó algún archivo en vez de ocultar el error real.
