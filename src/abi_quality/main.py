@@ -2,7 +2,7 @@ import argparse  # Permite recibir argumentos desde terminal (--input, --output-
 import sys  # Permite retornar código de salida 0 o 1 al sistema o a GitHub Actions.
 
 from abi_quality.application.orchestrators.evaluation_orchestrator import orchestrate_evaluation  # Orquestador de las 6 reglas.
-from abi_quality.infrastructure.json_conversation_reader import load_conversations_from_json  # Lector JSON del dataset.
+from abi_quality.infrastructure.readers.json_conversation_reader import load_conversations_from_json  # Lector JSON del dataset.
 from abi_quality.infrastructure.reporters.json_reporter import write_json_report  # Reporter JSON.
 from abi_quality.infrastructure.reporters.markdown_reporter import write_markdown_report  # Reporter Markdown.
 

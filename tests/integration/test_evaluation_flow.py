@@ -7,7 +7,7 @@ import json  # Permite validar el archivo JSON generado.
 from pathlib import Path  # Facilita usar rutas temporales en pytest.
 import pytest  # Permite omitir el test real si el archivo no existe.
 from abi_quality.application.orchestrators.evaluation_orchestrator import orchestrate_evaluation  # Orquestador principal.
-from abi_quality.infrastructure.json_conversation_reader import load_conversations_from_json  # Lector JSON del dataset.
+from abi_quality.infrastructure.readers.json_conversation_reader import load_conversations_from_json  # Lector JSON del dataset.
 from abi_quality.infrastructure.reporters.json_reporter import write_json_report  # Reporter JSON.
 from abi_quality.infrastructure.reporters.markdown_reporter import write_markdown_report  # Reporter Markdown.
 

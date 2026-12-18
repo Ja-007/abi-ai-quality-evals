@@ -3,7 +3,7 @@ from pathlib import Path  # Facilita construir rutas de archivos de prueba.
 
 import pytest  # Framework de pruebas para validar excepciones con pytest.raises.
 
-from abi_quality.infrastructure.json_conversation_reader import load_conversations_from_json  # Importa la función lectora.
+from abi_quality.infrastructure.readers.json_conversation_reader import load_conversations_from_json  # Importa la función lectora.
 
 
 def test_reader_carga_conversaciones_t01_a_t10_desde_archivo_real():  # Prueba carga del archivo real del proyecto si existe.
