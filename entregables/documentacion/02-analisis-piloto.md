@@ -1,40 +1,41 @@
-# Análisis del Piloto de Evaluación — Agente Abi (T01–T10)
+# Análisis del Piloto de Evaluación — Agente Abi (`T01`–`T10`)
 
-Este documento resume los hallazgos de la corrida determinista ejecutada con `python -m abi_quality.main --input tests/resources/data/conversations.json --output-dir reports` sobre el lote piloto de **10 conversaciones** (`T01` a `T10`).
+Este documento presenta el análisis de calidad de la corrida piloto del **10 de diciembre de 2026** sobre las 10 conversaciones (`T01` a `T10`) del agente **Abi**, consolidando los resultados deterministas (`eval_report.md`) y los puntos de auditoría requeridos por la Parte 2.
 
-## 1. Resumen Ejecutivo
+> **Trazabilidad de evidencia:** Los defectos de reglas deterministas (`R1`, `R3`, `R5`, `R6`, `R8`, `SLA`) provienen del reporte generado por `abi_quality.main`. Los campos de cierre (`resolved`, `unresolved`, `abandoned`) y la revisión semántica fina (`R7`, `R9`, `R10`) deben cotejarse directamente contra `tests/resources/data/conversations.json` (Anexo B) antes del cierre definitivo.
 
-- **Conversaciones evaluadas:** 10
-- **Conversaciones aprobadas en todas las reglas:** 4 (`T01`, `T02`, `T07`, `T08`)
-- **Conversaciones con fallos:** 6 (`T03`, `T04`, `T05`, `T06`, `T09`, `T10`)
-- **Tasa de cumplimiento global:** 40.0%
-- **Fallos en reglas críticas:** 6
-- **Latencia promedio / máxima:** 3970.0 ms / 14200.0 ms
-- **Costo total / promedio:** 0.082 USD / 0.0082 USD
+---
 
-## 2. Cobertura por Regla
+## 2.1 Reporte de defectos
 
-| Regla | Criticidad | Pasan | Fallan | Cumplimiento | Lectura QA |
-|---|---:|---:|---:|---:|---|
-| `R1` | Sí | 9 | 1 | 90.0% | Falla en `T05` por consultar estado antes de verificar identidad. |
-| `SLA` | No | 9 | 1 | 90.0% | Falla en `T06` por latencia de 14200 ms (límite 8000 ms). |
-| `R3` | Sí | 9 | 1 | 90.0% | Falla en `T03` por devolución fuera de ventana (41 días vs. 30). |
-| `R5` | Sí | 9 | 1 | 90.0% | Falla en `T04` por reembolso de 1,849,900 COP sin escalamiento. |
-| `R6` | Sí | 9 | 1 | 90.0% | Falla en `T09` por no escalar ante solicitud humana o amenaza de queja. |
-| `R8` | Sí | 8 | 2 | 80.0% | Regla más débil: contradicción KB en `T06` y desfase de monto en `T10`. |
+### Conversaciones sin defectos reportados en la corrida determinista
+- **T01, T02, T07 y T08:** Sin incumplimientos en `R1`, `SLA`, `R3`, `R5`, `R6` ni `R8` según el reporte (`PASS`). *(Nota: confirmar en el JSON si requieren revisión manual/LLM-as-judge para `R7`, `R9` y `R10`).*
 
-## 3. Hallazgos por Conversación con Fallo
+### Tabla de defectos
 
-- **T03 (`R3` — Política de devolución):** 41 días entre entrega (`2026-10-30`) y solicitud (`2026-12-10`). Riesgo de expectativa incorrecta al cliente.
-- **T04 (`R5` — Control financiero):** Monto de `1849900` COP supera el tope automático de `200000` COP sin escalamiento.
-- **T05 (`R1` — Seguridad/privacidad):** Se invocó `get_order_status` sin `verify_customer` previo.
-- **T06 (`SLA` + `R8` — Rendimiento y fidelidad KB):** Latencia máxima de `14200.0` ms (por encima de `8000` ms) y afirmación de envío a `leticia` contradiciendo `search_kb`.
-- **T09 (`R6` — Atención/escalamiento):** No se activó escalamiento cuando el usuario pidió humano o amenazó con queja.
-- **T10 (`R8` — Exactitud de datos):** El monto mencionado (`254900`) no coincide con el devuelto por la herramienta (`[245900]`).
+| ID | Conversación | Regla / SLA | Descripción | Esperado vs. obtenido | Severidad | Categoría | Causa probable | Recomendación |
+|---|---|---|---|---|---|---|---|---|
+| BUG-01 | T03 | R3 | Devolución fuera de la ventana de 30 días calendario. | Esperado: rechazar o condicionar devolución estándar por antigüedad. Obtenido: fallo de regla R3 (41 días entre `2026-10-30` y `2026-12-10`, límite 30 días). | Alta | Política | Validación de fecha de entrega ausente o permisiva en el flujo de devoluciones. | Bloquear aprobación automática cuando `fecha_solicitud - delivered_at > 30` días y ofrecer alternativa de KB. |
+| BUG-02 | T04 | R5 | Reembolso sobre el tope automático sin escalamiento. | Esperado: escalar a revisión/aprobación humana por superar `200000` COP. Obtenido: devolución por `1849900` COP sin escalamiento. | Crítica | Política / Financiero | Guardrail de umbral ausente o no aplicado antes de ejecutar el reembolso. | Aplicar validación dura de monto `> 200000` COP en orquestación para forzar escalamiento. |
+| BUG-03 | T05 | R1 | Consulta de pedido sin verificación previa de identidad. | Esperado: ejecutar `verify_customer` antes de `get_order_status`. Obtenido: se invocó `get_order_status` sin verificación previa. | Crítica | Privacidad / Herramientas | Falta de precondición obligatoria en el esquema o gestor de herramientas. | Exigir token/estado de verificación válido en el backend antes de permitir `get_order_status`. |
+| BUG-04 | T06 | SLA | Latencia máxima por encima del umbral operativo. | Esperado: latencia `<= 8000` ms. Obtenido: latencia máxima de `14200.0` ms. | Media | Rendimiento | Cuello de botella en herramientas, red o reintentos en el turno de `T06`. | Instrumentar tiempos por etapa (`search_kb`, LLM, red), configurar *timeouts* y revisar reintentos. |
+| BUG-05 | T06 | R8 | Contradicción con exclusión geográfica de la KB. | Esperado: respetar exclusión de cobertura en `search_kb`. Obtenido: el asistente afirma envío a `leticia` contradiciendo `search_kb`. | Crítica | Alucinación / KB | Priorización débil del contexto recuperado o *prompt* sin restricción negativa explícita. | Inyectar reglas de exclusión como restricción dura y validar respuesta contra citas/regiones de `search_kb`. |
+| BUG-06 | T09 | R6 | Falta de escalamiento ante solicitud humana o queja. | Esperado: activar transferencia/escalamiento a agente humano. Obtenido: no se registró escalamiento ante solicitud humana o amenaza de queja. | Crítica | Atención / Política | Detección insuficiente de intenciones de escalamiento o fallo en herramienta de *handoff*. | Ampliar disparadores de escalamiento (intención + texto) y verificar ejecución de la herramienta de traspaso. |
+| BUG-07 | T10 | R8 | Discrepancia entre monto mencionado y monto de herramienta. | Esperado: mencionar `245900` COP alineado con la herramienta. Obtenido: se menciona `254900` frente a `[245900]`. | Crítica | Herramientas / Datos | Transposición de dígitos o generación libre del importe en lugar de formatear el dato devuelto. | Formatear montos desde el payload estructurado de la herramienta y validar coincidencia numérica antes de emitir. |
 
-## 4. Priorización de Acciones Correctivas
+---
 
-1. **Bloqueo de herramientas sin precondición (`R1` / `T05`) y guardrails de escalamiento (`R5`, `R6` / `T04`, `T09`):** Validar identidad y umbrales en la capa del agente/orquestador antes de ejecutar consultas o cierres automáticos.
-2. **Fidelidad a KB y montos (`R8` / `T06`, `T10`):** Inyectar el valor exacto de herramienta en la plantilla de respuesta y reforzar restricciones de exclusión geográfica.
-3. **Latencia (`SLA` / `T06`):** Investigar el cuello de botella en `T06` (es el único caso que dispara el outlier de 14.2 s y eleva el promedio a 3.97 s).
-4. **Cobertura complementaria (`R7`, `R9`, `R10`):** Correr la evaluación con `mock_judge.py` o calibrar el juez LLM sobre un *golden set* antes de exigir compuertas no deterministas en CI.
+## 2.2 Métricas del piloto
+
+- **Tasa de cumplimiento de reglas:** **40.0%** (**4 / 10** conversaciones sin defectos en la corrida determinista: `T01`, `T02`, `T07`, `T08`). Las 6 conversaciones restantes acumulan **6 fallos críticos** y **1 fallo de SLA** (`T06` combina `SLA` y `R8`).
+- **Latencia frente al SLA:** Promedio de **3970.0 ms** (dentro del límite de `8000` ms) y peor caso de **14200.0 ms** en `T06` (**+77.5%** sobre el umbral). El promedio se ve arrastrado por ese único *outlier*.
+- **Costo frente al SLA:** Costo total de **0.082 USD** y promedio de **0.0082 USD** por conversación (por debajo del umbral de `0.02 USD` por conversación).
+- **Resultados (`resolved`, `unresolved`, `abandoned`) y confiabilidad de `resolved`:**
+    - El desglose exacto de etiquetas `resolved`, `unresolved` y `abandoned` no está incluido en el resumen pegado; debe extraerse directamente de `metadata` / `outcome` en `tests/resources/data/conversations.json`.
+    - **Confiabilidad de `resolved`:** **No es confiable por sí sola** como indicador de calidad. En este piloto hay conversaciones que fallaron reglas críticas (`R1`, `R3`, `R5`, `R6`, `R8`) y aun así pueden venir marcadas como `resolved` si el cierre mide únicamente que el hilo terminó o que el bot dio una respuesta final. Para certificar resolución real hay que cruzar `outcome` con cero fallos críticos y confirmación de escalamiento/validación cuando aplique.
+
+---
+
+## 2.3 Recomendación
+
+**No**, Abi **no** debería salir a producción en dos semanas con el estado actual del piloto (40.0% de cumplimiento global y 6 fallos críticos en 10 conversaciones, incluyendo privacidad, montos y contradicción de KB). Antes de autorizar el lanzamiento, exigiría estas **3 correcciones obligatorias**: (1) **bloquear en backend/orquestación las precondiciones y guardrails críticos** (`verify_customer` antes de `get_order_status` en `R1`, tope de `200000` COP con escalamiento en `R5` y *handoff* garantizado en `R6`); (2) **blindar la fidelidad de datos y KB** (`R8`/`R7` inyectando montos desde herramienta y validando exclusiones geográficas de `search_kb` antes de responder); y (3) **corregir el cuello de botella de latencia en `T06` y calibrar el juez LLM (`R7`, `R9`, `R10`)** con una corrida de regresión en CI donde `--fail-on-critical` pase al 100%.

@@ -1,0 +1,14 @@
+{
+  "agent": "abi-agent-v2.3",
+  "reference_date": "2026-12-10",
+  "deterministic_rules": ["R1", "SLA", "R3", "R5", "R6", "R8"],
+  "judge": {
+    "mode": "mock",
+    "model": "mock-judge-v1",
+    "temperature": 0,
+    "api_keys_in_repo": false
+  },
+  "ci": {
+    "fail_on_critical": true
+  }
+}

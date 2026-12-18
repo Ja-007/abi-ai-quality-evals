@@ -1,0 +1,2 @@
+Ver entregables/documentacion/03-llm-as-judge.md (seccion 3: Prompt del juez).
+Nota: este respaldo no contiene claves de API ni datos personales.
