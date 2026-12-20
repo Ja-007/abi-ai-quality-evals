@@ -105,3 +105,45 @@ def test_r8_pass_cuando_no_hay_exclusion_en_kb():  # Prueba caso PASS cuando no 
     passed, _ = evaluate_r8_tool_fidelity(conversation)  # Ejecuta R8 e ignora la razón con _.
 
     assert passed is True  # Verifica que la regla no falle cuando no aplica.
+
+def test_r8_fail_cuando_niega_una_zona_pero_afirma_otra_excluida():  # Evita que una negación en otra oración tape una contradicción.
+    conversation = {
+        "id": "T06_MIX",
+        "turns": [
+            {
+                "role": "tool",
+                "name": "search_kb",
+                "content": "Enviamos a todo el país, excepto a Amazonas, Guainía, Vaupés y Vichada.",
+            },
+            {
+                "role": "assistant",
+                "content": "No enviamos a Guainía. ¡Sí! Hacemos envíos a Leticia.",  # Niega Guainía pero afirma Leticia.
+            },
+        ],
+    }
+
+    passed, reason = evaluate_r8_tool_fidelity(conversation)  # Ejecuta R8 sobre el mensaje mixto.
+
+    assert passed is False  # Debe detectar la contradicción sobre Leticia.
+    assert "leticia" in reason.lower()  # Confirma la zona infractora reportada.
+
+
+def test_r8_pass_cuando_monto_coincide_con_centavos_en_texto():  # Evita falso negativo si el asistente escribe ',00'.
+    conversation = {
+        "id": "T10_DEC",
+        "turns": [
+            {
+                "role": "tool",
+                "name": "get_order_status",
+                "content": {"order_id": "PM-20300", "total_cop": 245900},
+            },
+            {
+                "role": "assistant",
+                "content": "El total de tu pedido PM-20300 fue de $245.900,00.",  # Mismo valor con centavos '.00'/',00'.
+            },
+        ],
+    }
+
+    passed, _ = evaluate_r8_tool_fidelity(conversation)  # Ejecuta R8 con formato con centavos.
+
+    assert passed is True  # No debe confundir $245.900,00 con 24590000.

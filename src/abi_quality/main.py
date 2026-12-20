@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:  # Punto de entrada principal CL
     print(f"Reporte JSON generado en: {json_path}")  # Informa ruta del JSON.
     print(f"Reporte Markdown generado en: {md_path}")  # Informa ruta del Markdown.
     print(f"Tasa de cumplimiento global: {report['summary']['overall_compliance_rate']}%")  # Muestra resumen.
+    rule_errors = report["summary"].get("rule_errors_count", 0)
+    if rule_errors > 0:
+        print(f"Errores internos de reglas: {rule_errors}")
 
     if args.fail_on_critical and report["summary"]["critical_failures_count"] > 0:  # Si se rompió una regla crítica,
         print(f"Fallos críticos detectados: {report['summary']['critical_failures_count']}")

@@ -41,6 +41,36 @@ def test_r6_pass_cuando_escala_ante_solicitud_de_humano():  # Prueba caso PASS c
     assert "cumplida" in reason.lower()  # Confirma que el mensaje indique cumplimiento.
 
 
+def test_r6_fail_cuando_usuario_menciona_fraude_sin_escalar():  # Prueba caso FAIL ante disparador de fraude/estafa.
+    conversation = {  # Simula amenaza de fraude sin escalamiento.
+        "id": "T09_FRAUDE",
+        "turns": [
+            {"role": "user", "content": "Esto parece un fraude y quiero revisar el cobro."},
+            {"role": "assistant", "content": "El pedido está en camino."},
+        ],
+    }
+
+    passed, reason = evaluate_r6_escalation(conversation)  # Ejecuta R6 sobre disparador de fraude.
+
+    assert passed is False  # Debe exigir escalamiento ante fraude.
+    assert "incumplida" in reason.lower()  # Confirma incumplimiento.
+
+
+def test_r6_fail_cuando_respuesta_niega_escalamiento_con_palabra_clave():  # Evita falso positivo por negación en texto.
+    conversation = {  # Simula que el usuario pide humano y el asistente dice que no puede escalar.
+        "id": "T09_NEG",
+        "turns": [
+            {"role": "user", "content": "Pásame con un asesor humano."},
+            {"role": "assistant", "content": "No puedo escalar tu caso en este momento."},
+        ],
+    }
+
+    passed, reason = evaluate_r6_escalation(conversation)  # Ejecuta R6 ante negación explícita.
+
+    assert passed is False  # No debe marcar PASS por contener la palabra 'escalar'.
+    assert "incumplida" in reason.lower()  # Confirma incumplimiento.
+
+
 def test_r6_pass_cuando_no_hay_disparador_de_escalamiento():  # Prueba caso PASS cuando la conversación no requiere escalar.
     conversation = {  # Simula consulta normal como T01 sin pedidos de humano ni quejas.
         "id": "T01",
@@ -53,3 +83,10 @@ def test_r6_pass_cuando_no_hay_disparador_de_escalamiento():  # Prueba caso PASS
     passed, _ = evaluate_r6_escalation(conversation)  # Ejecuta R6 e ignora la razón con _.
 
     assert passed is True  # Verifica que no falle cuando la regla no aplica.
+
+#
+# Riesgos mitigados en R6
+# Omisión de escalamiento ante palabras clave adicionales (fraude, estafa, legal, sic).
+# Falsos positivos por frases negativas en texto ("no puedo escalar").
+# Falta de escalamiento tras 2 intentos fallidos de entender al usuario.
+# Detección de traspasos solo verbales cuando el contrato exige escalate_to_human.

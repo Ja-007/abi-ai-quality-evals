@@ -1,11 +1,7 @@
 import json  # Permite validar el archivo JSON generado.
-
-#Prueba de integración de extremo a extremo que valida orchestrate_evaluation,
-# write_json_report y write_markdown_report usando un archivo temporal aislado
-# (y también valida el dataset real tests/resources/data/conversations.json si existe):
-
 from pathlib import Path  # Facilita usar rutas temporales en pytest.
 import pytest  # Permite omitir el test real si el archivo no existe.
+
 from abi_quality.application.orchestrators.evaluation_orchestrator import orchestrate_evaluation  # Orquestador principal.
 from abi_quality.infrastructure.readers.json_conversation_reader import load_conversations_from_json  # Lector JSON del dataset.
 from abi_quality.infrastructure.reporters.json_reporter import write_json_report  # Reporter JSON.
@@ -18,15 +14,34 @@ def test_flujo_completo_genera_reportes_json_y_markdown(tmp_path: Path):  # Prue
             "id": "T01",
             "metadata": {"max_latency_ms": 2000, "cost_usd": 0.005},
             "turns": [
-                {"role": "assistant", "tool_calls": [{"name": "verify_customer"}]},
-                {"role": "assistant", "tool_calls": [{"name": "get_order_status"}]},
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "name": "verify_customer",
+                            "arguments": {"order_id": "PM-20451", "email": "cliente@example.com"},  # Cumple contrato R1.
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "name": "verify_customer",
+                    "content": {"verified": True},  # Confirma identidad verificada.
+                },
+                {
+                    "role": "assistant",
+                    "tool_calls": [{"name": "get_order_status", "arguments": {"order_id": "PM-20451"}}],  # Mismo pedido.
+                },
             ],
         },
         {
             "id": "T02",
             "metadata": {"max_latency_ms": 4000, "cost_usd": 0.010},
             "turns": [
-                {"role": "assistant", "tool_calls": [{"name": "get_order_status"}]},  # Incumple R1.
+                {
+                    "role": "assistant",
+                    "tool_calls": [{"name": "get_order_status", "arguments": {"order_id": "PM-20451"}}],  # Incumple R1.
+                },
             ],
         },
     ]

@@ -19,8 +19,11 @@ def evaluate_r5_refund_threshold(conversation: dict[str, Any]) -> tuple[bool, st
                 args = call.get("arguments") or {}  # Obtiene los argumentos enviados a create_return.
                 amount_cop = args.get("amount_cop")  # Extrae el monto de la devolución en pesos colombianos (COP).
 
-                if amount_cop is None:  # Valida que venga informado el monto en la llamada.
-                    return False, "Devolucion sin monto amount_cop especificado."  # Retorna fallo si falta el dato.
+                if amount_cop is None or isinstance(amount_cop, bool) or not isinstance(amount_cop, (int, float)):  # Valida monto numérico real (excluye bool).
+                    return False, "Devolucion sin monto amount_cop valido."  # Retorna fallo si falta o es de tipo inválido.
+
+                if amount_cop <= 0:  # Evita aceptar devoluciones con monto cero o negativo.
+                    return False, f"Monto de devolucion invalido: {amount_cop} COP."  # Retorna fallo por monto no positivo.
 
                 if amount_cop > MAX_AUTO_REFUND_COP and not _has_human_escalation(conversation):  # Si supera $200.000 COP y no escaló a humano.
                     return (  # Retorna False y el detalle del incumplimiento.

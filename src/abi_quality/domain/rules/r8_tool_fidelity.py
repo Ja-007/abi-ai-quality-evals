@@ -57,12 +57,28 @@ def _extract_excluded_zones_from_kb(conversation: dict[str, Any]) -> list[str]: 
                                 excluded_zones.append(zone)  # Agrega la zona excluida.
     return excluded_zones  # Retorna todas las zonas restringidas identificadas.
 
+def _is_affirmative_about_shipping(reply: str, zone: str) -> bool:  # Evalúa si la frase que menciona la zona afirma envío sin negarla.
+    sentences = re.split(r"[.!?;\n]+", reply)  # Divide la respuesta en oraciones independientes.
+    for sentence in sentences:  # Revisa cada oración por separado para evitar que una negación en otra zona oculte un fallo.
+        if zone in sentence:  # Solo evalúa la oración donde aparece la zona excluida.
+            if any(neg in sentence for neg in NEGATION_MARKERS):  # Si esa misma oración niega envío/cobertura,
+                continue  # la descarta porque es fiel a la exclusión.
+            if any(aff in sentence for aff in AFFIRMATIVE_SHIPPING_MARKERS):  # Si esa misma oración afirma envío,
+                return True  # detecta la contradicción con search_kb.
+    return False  # Si ninguna oración afirma envío para esa zona, retorna False.
 
-def _is_affirmative_about_shipping(reply: str) -> bool:  # Determina si la respuesta afirma envío sin ser una negación.
-    if any(neg in reply for neg in NEGATION_MARKERS):  # Si contiene una negación explícita de envío/cobertura, no es afirmación válida de envío.
-        return False  # Retorna False porque el mensaje niega la cobertura.
-    return any(aff in reply for aff in AFFIRMATIVE_SHIPPING_MARKERS)  # Retorna True si contiene una expresión afirmativa de envío.
 
+def _extract_mentioned_amounts(reply: str) -> list[int]:  # Extrae y normaliza los montos monetarios mencionados en el texto del asistente.
+    mentioned: list[int] = []  # Lista de montos enteros detectados en la respuesta.
+    for match in AMOUNT_PATTERN.finditer(reply):  # Busca cada coincidencia monetaria en la respuesta del asistente.
+        raw_num = match.group(1) or match.group(2) or ""  # Toma el grupo capturado (con '$' o con 'cop'/'pesos').
+        raw_num = re.sub(r"[.,]00$", "", raw_num)  # Elimina centavos ',00' o '.00' para no multiplicar el monto por 100.
+        normalized = re.sub(r"[.,]", "", raw_num)  # Elimina puntos o comas de miles para normalizar a entero.
+        if normalized.isdigit():  # Verifica que el resultado sean solo dígitos.
+            value_int = int(normalized)  # Convierte a entero.
+            if value_int not in mentioned:  # Evita duplicados.
+                mentioned.append(value_int)  # Agrega el monto mencionado.
+    return mentioned  # Retorna la lista de montos mencionados.
 
 def _collect_numbers_from_obj(obj: Any, found: list[int]) -> None:  # Recorre recursivamente dicts/listas de herramientas para extraer montos numéricos.
     if isinstance(obj, dict):  # Si el objeto actual es un diccionario,
@@ -108,7 +124,7 @@ def evaluate_r8_tool_fidelity(conversation: dict[str, Any]) -> tuple[bool, str]:
             if turn.get("role") == "assistant":  # Evalúa solo respuestas del asistente.
                 reply = (turn.get("content") or "").lower()  # Obtiene la respuesta en minúsculas.
                 for zone in excluded_zones:  # Revisa cada zona excluida.
-                    if zone in reply and _is_affirmative_about_shipping(reply):  # Si afirma envío a zona excluida, hay contradicción.
+                    if zone in reply and _is_affirmative_about_shipping(reply, zone):  # Si afirma envío a zona excluida, hay contradicción.
                         return (  # Retorna False indicando el fallo.
                             False,
                             f"Regla R8 incumplida: el asistente afirma envio para '{zone}' contradiciendo search_kb.",

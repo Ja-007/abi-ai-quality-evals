@@ -1,6 +1,12 @@
 from pathlib import Path  # Manejo multiplataforma de rutas.
 from typing import Any  # Anotación flexible para el diccionario del reporte.
-#Encargado exclusivamente de renderizar y guardar el reporte legible en Markdown:
+# Encargado exclusivamente de renderizar y guardar el reporte legible en Markdown:
+
+
+def _escape_md_cell(value: Any) -> str:  # Evita que pipes o saltos de línea rompan las tablas Markdown.
+    text = str(value if value is not None else "")
+    return text.replace("\r\n", " ").replace("\n", " ").replace("|", "\\|").strip()
+
 
 def render_markdown_report(report: dict[str, Any]) -> str:  # Construye el documento Markdown a partir del reporte.
     summary = report["summary"]  # Resumen general.
@@ -13,6 +19,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:  # Construye el docum
         f"- **Conversaciones con todas las reglas aprobadas:** {summary['conversations_all_passed']}",
         f"- **Tasa de cumplimiento global:** {summary['overall_compliance_rate']}%",
         f"- **Fallos en reglas críticas:** {summary['critical_failures_count']}",
+        f"- **Errores internos de reglas:** {summary.get('rule_errors_count', 0)}",
         "",
         "## Métricas de Latencia y Costo",
         f"- **Latencia promedio (ms):** {metrics['latency_ms']['avg']} | **Máxima (ms):** {metrics['latency_ms']['max']}",
@@ -25,8 +32,9 @@ def render_markdown_report(report: dict[str, Any]) -> str:  # Construye el docum
 
     for rule in report["by_rule"]:  # Agrega fila por regla evaluada.
         crit_label = "Sí" if rule["critical"] else "No"  # Etiqueta legible de criticidad.
+        rule_name = _escape_md_cell(rule["name"])  # Protege el nombre de la regla en la tabla.
         lines.append(
-            f"| {rule['rule_id']} | {rule['name']} | {crit_label} | {rule['passed_count']} | {rule['failed_count']} | {rule['compliance_rate']}% |"
+            f"| {rule['rule_id']} | {rule_name} | {crit_label} | {rule['passed_count']} | {rule['failed_count']} | {rule['compliance_rate']}% |"
         )
 
     lines.extend(
@@ -39,15 +47,17 @@ def render_markdown_report(report: dict[str, Any]) -> str:  # Construye el docum
     )
 
     for conv in report["conversations"]:  # Agrega fila por conversación.
-        status_label = "PASS" if conv["all_passed"] else "FAIL"  # Estado consolidado.
+        has_error = any(outcome.get("error") for outcome in conv["rules"].values())  # Detecta excepción interna en alguna regla.
+        status_label = "ERROR" if has_error else ("PASS" if conv["all_passed"] else "FAIL")  # Estado consolidado.
         failed_rules = [  # Recoge motivo de cada regla incumplida.
-            f"{r_id}: {outcome['reason']}"
+            f"{r_id}: {_escape_md_cell(outcome['reason'])}"
             for r_id, outcome in conv["rules"].items()
             if not outcome["passed"]
         ]
         failed_text = "; ".join(failed_rules) if failed_rules else "Ninguna"  # Texto amigable cuando todo pasa.
+        conv_id = _escape_md_cell(conv["conversation_id"])  # Protege el ID de conversación.
         lines.append(
-            f"| {conv['conversation_id']} | {status_label} | {conv['latency_ms']} | {conv['cost_usd']} | {failed_text} |"
+            f"| {conv_id} | {status_label} | {conv['latency_ms']} | {conv['cost_usd']} | {failed_text} |"
         )
 
     return "\n".join(lines) + "\n"  # Devuelve string completo en formato Markdown.

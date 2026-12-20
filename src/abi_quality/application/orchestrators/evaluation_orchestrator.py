@@ -1,6 +1,6 @@
 from typing import Any  # Anotación flexible para estructuras JSON/diccionario.
 
-#CAPA: Orquesta la ejecución de las 6 reglas deterministas (R1, SLA, R3, R5, R6, R8) y delega el cálculo numérico a metrics_service.py:
+# CAPA: Orquesta la ejecución de las 6 reglas deterministas (R1, SLA, R3, R5, R6, R8) y delega el cálculo numérico a metrics_service.py:
 from abi_quality.application.services.metrics_service import (  # Importa servicios de métricas.
     build_metrics_summary,
     calculate_compliance_rate,
@@ -23,12 +23,21 @@ RULES_CONFIG: list[tuple[str, str, bool, Any]] = [  # (id_regla, nombre, es_crit
 ]
 
 
+def _run_rule_safely(rule_id: str, rule_fn: Any, conv: dict[str, Any]) -> tuple[bool, str, bool]:  # Aísla fallos inesperados por regla.
+    try:
+        passed, reason = rule_fn(conv)  # Ejecuta la función evaluadora determinista.
+        return bool(passed), str(reason), False  # Retorna resultado normalizado sin error de ejecución.
+    except Exception as exc:  # Evita que una conversación corrupta aborte todo el lote de evaluación.
+        return False, f"Error interno en {rule_id}: {type(exc).__name__}: {exc}", True
+
+
 def orchestrate_evaluation(conversations: list[dict[str, Any]]) -> dict[str, Any]:  # Ejecuta todas las reglas sobre el lote y arma el reporte.
     conversation_results: list[dict[str, Any]] = []  # Detalle individual por conversación.
-    critical_failures: list[dict[str, str]] = []  # Lista consolidada de fallos en reglas críticas.
+    critical_failures: list[dict[str, Any]] = []  # Lista consolidada de fallos en reglas críticas.
     latencies: list[float] = []  # Acumula latencias válidas en ms.
     costs: list[float] = []  # Acumula costos válidos en USD.
     all_passed_count = 0  # Contador de conversaciones que aprobaron el 100% de las reglas.
+    rule_errors_count = 0  # Contador de excepciones capturadas durante la evaluación.
 
     rule_stats: dict[str, dict[str, Any]] = {  # Inicializa acumuladores por cada regla.
         rule_id: {
@@ -37,30 +46,36 @@ def orchestrate_evaluation(conversations: list[dict[str, Any]]) -> dict[str, Any
             "critical": is_critical,
             "passed_count": 0,
             "failed_count": 0,
+            "error_count": 0,
             "compliance_rate": 0.0,
         }
         for rule_id, rule_name, is_critical, _ in RULES_CONFIG
     }
 
     for idx, conv in enumerate(conversations, start=1):  # Recorre cada conversación del dataset.
-        conv_id = str(conv.get("id") or f"CONV_{idx:02d}")  # Obtiene ID (ej. T01) o asigna uno consecutivo.
+        raw_id = str(conv.get("id") or "").strip()  # Normaliza ID si viene informado.
+        conv_id = raw_id or f"CONV_{idx:02d}"  # Usa ID original o asigna uno consecutivo.
         latency_ms, cost_usd = extract_conversation_metrics(conv)  # Extrae latencia y costo.
 
-        if latency_ms is not None:  # Solo acumula valores numéricos presentes.
-            latencies.append(latency_ms)
-        if cost_usd is not None:
-            costs.append(cost_usd)
+        if isinstance(latency_ms, (int, float)) and not isinstance(latency_ms, bool):  # Acumula latencia numérica válida.
+            latencies.append(float(latency_ms))
+        if isinstance(cost_usd, (int, float)) and not isinstance(cost_usd, bool):  # Acumula costo numérico válido.
+            costs.append(float(cost_usd))
 
         rule_outcomes: dict[str, dict[str, Any]] = {}  # Resultados por regla para esta conversación.
         conv_all_passed = True  # Bandera optimista hasta detectar algún fallo.
 
         for rule_id, _, is_critical, rule_fn in RULES_CONFIG:  # Evalúa cada regla determinista.
-            passed, reason = rule_fn(conv)  # Ejecuta la función evaluadora.
+            passed, reason, had_error = _run_rule_safely(rule_id, rule_fn, conv)  # Ejecuta regla con aislamiento de error.
             rule_outcomes[rule_id] = {
-                "passed": bool(passed),
+                "passed": passed,
                 "critical": is_critical,
+                "error": had_error,
                 "reason": reason,
             }
+            if had_error:
+                rule_errors_count += 1
+                rule_stats[rule_id]["error_count"] += 1
             if passed:
                 rule_stats[rule_id]["passed_count"] += 1  # Suma aprobación a la estadística de la regla.
             else:
@@ -69,8 +84,10 @@ def orchestrate_evaluation(conversations: list[dict[str, Any]]) -> dict[str, Any
                 if is_critical:  # Si es regla crítica, la registra para alertar al pipeline de CI.
                     critical_failures.append(
                         {
+                            "index": idx,
                             "conversation_id": conv_id,
                             "rule_id": rule_id,
+                            "error": had_error,
                             "reason": reason,
                         }
                     )
@@ -80,6 +97,7 @@ def orchestrate_evaluation(conversations: list[dict[str, Any]]) -> dict[str, Any
 
         conversation_results.append(
             {
+                "index": idx,
                 "conversation_id": conv_id,
                 "all_passed": conv_all_passed,
                 "latency_ms": latency_ms,
@@ -98,6 +116,7 @@ def orchestrate_evaluation(conversations: list[dict[str, Any]]) -> dict[str, Any
             "conversations_all_passed": all_passed_count,
             "overall_compliance_rate": calculate_compliance_rate(all_passed_count, total_conversations),
             "critical_failures_count": len(critical_failures),
+            "rule_errors_count": rule_errors_count,
         },
         "metrics": build_metrics_summary(latencies, costs),
         "by_rule": list(rule_stats.values()),
