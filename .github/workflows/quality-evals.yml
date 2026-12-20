@@ -6,6 +6,17 @@ on:  # Eventos que disparan la ejecución automática del pipeline.
   pull_request:
     branches: ["main", "develop"]  # Se ejecuta al abrir o actualizar un PR hacia esas ramas.
   workflow_dispatch:  # Permite disparar la evaluación manualmente desde la interfaz de GitHub.
+    inputs:
+      test_type:
+        description: "Tipo de prueba a ejecutar"
+        required: true
+        default: "todas"
+        type: choice
+        options:
+          - todas
+          - unit
+          - integration
+          - eval
 
 jobs:
   evaluate-abi:
@@ -26,10 +37,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]" || pip install -e . pytest
 
-      - name: Ejecutar pruebas unitarias e integración (pytest)  # Valida todas las reglas y el flujo de reportes.
-        run: python -m pytest -v
+      - name: Ejecutar pruebas unitarias (pytest)  # Corre solo tests/unit si se elige 'unit' o 'todas'.
+        if: github.event_name != 'workflow_dispatch' || inputs.test_type == 'todas' || inputs.test_type == 'unit'
+        run: python -m pytest -v tests/unit
+
+      - name: Ejecutar pruebas de integración (pytest)  # Corre solo tests/integration si se elige 'integration' o 'todas'.
+        if: github.event_name != 'workflow_dispatch' || inputs.test_type == 'todas' || inputs.test_type == 'integration'
+        run: python -m pytest -v tests/integration
 
       - name: Ejecutar suite de evaluación sobre conversations.json  # Falla con código 1 si se rompe una regla crítica.
+        if: github.event_name != 'workflow_dispatch' || inputs.test_type == 'todas' || inputs.test_type == 'eval'
         run: |
           python -m abi_quality.main \
             --input tests/resources/data/conversations.json \
@@ -37,7 +54,7 @@ jobs:
             --fail-on-critical
 
       - name: Publicar reportes de evaluación como artifact  # Sube JSON y Markdown aunque falle la compuerta crítica.
-        if: always()  # Garantiza que el reporte se pueda inspeccionar incluso cuando el paso anterior falla.
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.test_type == 'todas' || inputs.test_type == 'eval')
         uses: actions/upload-artifact@v4
         with:
           name: abi-eval-reports
